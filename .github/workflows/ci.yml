@@ -31,10 +31,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes apparmor-profiles bubblewrap
-          sudo cp \
-            /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-            /etc/apparmor.d/bwrap-userns-restrict
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo cp \
+              /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+              /etc/apparmor.d/bwrap-userns-restrict
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - run: uv sync --locked --all-groups
       - name: Verify clean wheel install
         run: |
@@ -66,10 +68,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes apparmor-profiles bubblewrap libegl1
-          sudo cp \
-            /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-            /etc/apparmor.d/bwrap-userns-restrict
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo cp \
+              /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+              /etc/apparmor.d/bwrap-userns-restrict
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - name: Install Blender 5.2 LTS from official release
         run: |
           archive="$RUNNER_TEMP/blender-5.2.0-linux-x64.tar.xz"
