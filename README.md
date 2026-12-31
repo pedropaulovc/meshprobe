@@ -1,155 +1,61 @@
 # MeshProbe
 
-MeshProbe gives AI agents a small, typed interface for inspecting 3D assemblies
-without editing the source model. Agents can identify components, move a camera,
-switch between orthographic and perspective projection, control lens and lighting,
-hide occluders, mark parts, and request evidence renders or contact sheets.
+MeshProbe gives AI agents a read-only CLI and MCP interface for inspecting 3D assemblies without modifying the source model. Agents can find components, place or orbit cameras, switch between perspective and orthographic projection, adjust lighting, isolate or hide occluders, mark parts, measure occlusion, and render single images or 3x3 contact sheets.
 
-MeshProbe starts a persistent, factory-clean Blender worker. It imports GLB, glTF, OBJ,
-or STL files and returns a validated scene manifest without changing the source file.
-It can render the current inspection state with Eevee or CUDA-backed Cycles, produce
-private component and highlight masks plus a Depth/Normal EXR for evaluators, rank
-line-of-sight occluders, and build a focused 3×3 contact sheet with perspective context
-and six orthographic detail views.
-
-## The Playwright CLI model, for 3D
-
-If you have used Playwright CLI, MeshProbe's interaction model should feel familiar.
-Playwright opens a named browser session, applies small operations such as navigation and
-clicks, and keeps a compact page snapshot that an agent can query. MeshProbe does the same
-for a 3D model: it opens a named inspection session, applies camera, lighting, display, and
-marking operations, and writes compact state under `.meshprobe`.
-
-That makes MeshProbe useful when an agent needs to investigate a model over several turns.
-The model is imported once. Later commands reuse the same Blender worker, and a daemon
-restart reconstructs the session from its last acknowledged checkpoint. The agent usually
-reads `components.yml` and `state.yml` with `rg` or `yq`; the complete manifest remains in
-`scene.json` for `jq` queries.
-
-```bash
-uv run meshprobe --session gearbox open models/gearbox.glb
-uv run meshprobe --session gearbox find '**/idler*'
-yq '.components[] | select(.name | test("idler"; "i"))' \
-  .meshprobe/sessions/gearbox/components.yml
-uv run meshprobe --session gearbox display c7 --mode isolated
-uv run meshprobe --session gearbox illumination-set raking_left
-uv run meshprobe --session gearbox render-sheet c7
-uv run meshprobe --session gearbox view-frame c7
-uv run meshprobe --session gearbox render-image --output idler.png
-```
-
-Named illumination rigs are world-fixed by default. Use `illumination-set high_key --frame camera`
-when the lighting should follow the active view while orbiting, such as when matching a reference
-photograph. If the chosen rig still lands too dark or bright, `render-image --exposure 1.5` adjusts
-the output by photographic stops and records the adjustment in the render manifest.
-
-For an annotated before-and-after render, pass `--reference-image before.png --comparison
-side-by-side --comparison-output before-after.png --comparison-captions
---comparison-reference-first` to `render-image`. The presentation options label the reference
-`BEFORE` and the current render `AFTER`, then place the reference on the left. Without them,
-the comparison remains uncaptioned with the current render on the left.
-
-`view-frame` computes the camera that tightly fits the selected components' individual world
-bounds and persists it like `view-orbit`. Pass component refs or globs, or use `view-frame --all`
-to frame the complete scene without enumerating IDs. Its structured result reports the achieved
-width and height fill, so a caller can tune `--margin` without measuring a render. The `--focus`
-option on the `view-*` commands is a projection diagnostic (it reports where components land in
-the image); it never moves the camera.
-
-Normal output is a short receipt containing the result and state paths. Add `--json` or
-`--yaml` for a machine-readable receipt, or `--raw` when the full operation result is actually
-needed. `meshprobe schema --kind state` gives a compact field map for every durable file;
-add `--full` for formal JSON Schemas, and `--yaml` (before or after the subcommand) for YAML output.
-Visual mutations (`open`, `display`, `mark`, `illumination-set`, `view-*`, and `reset`) accept
-`--render` when the next step is to inspect an image. The mutation and render stay as separate
-journaled operations but run in one CLI invocation. Leave it off while chaining setup commands.
-Use `meshprobe undo [COUNT]` to reverse recent visual mutations, including after a daemon restart.
-Queries and renders do not consume history; `reset` starts a new undo boundary.
-
-### LLM-readable CLI help
-
-MeshProbe supports cmdhelp v0.1. Use it when an agent needs the full command tree and invocation
-schema:
-
-```bash
-meshprobe help --format markdown --depth 99
-meshprobe help --format json --depth 99
-meshprobe help view-orbit --format markdown
-meshprobe help --capabilities
-```
-
-Ordinary `--help` and the default `text` format use compact, unpadded lines for agent parsing.
-`markdown` includes command synopses, arguments, flags, examples, stream behavior, exit codes,
-and session context. `json` uses the same command metadata and examples for programmatic dispatch;
-`md` and `llm` are aliases for `markdown`. `--depth 0` emits a summary tree, while each additional
-depth expands one more level.
-
-`find` auto-detects plain component names, exact hierarchy paths, and wildcard globs. A
-slash-free glob searches component names at any hierarchy depth; use
-`--name NAME` for an exact display name and `--kind regex` only when regular-expression
-matching is intentional. A wildcard-looking `--name` that finds nothing points back to the
-positional glob form without rejecting exact names that legitimately contain wildcard characters.
-The same auto-detection resolves the component arguments of
-`display`, `mark`, `render-sheet`, and `occlusion`, so a glob there fans out to every
-match just as `find` does (`occlusion '**/*'` measures the whole scene). Component paths remain
-authoritative when `scene.json` reports `hierarchy: flattened`; intermediate non-mesh source
-nodes stay encoded in the path even though they are not separately addressable components.
+MeshProbe manages a persistent, factory-clean Blender worker per session. It imports GLB, glTF, OBJ, and STL files, builds a validated scene manifest, and keeps source files untouched. Renders use EEVEE by default or CUDA-backed Cycles when a CUDA GPU is available.
 
 ## Install
 
-MeshProbe uses Python 3.12 or newer, `uv`, and Blender 5.2 LTS on Linux and Windows.
-The qualification harness uses Bubblewrap on Linux. On Ubuntu 24.04 or newer, load the
-distro's AppArmor profile. It grants Bubblewrap the namespace permissions needed by the
-harness and keeps user-namespace hardening enabled:
+MeshProbe requires Python 3.12 or newer and Blender 4.2 or newer (Blender 5.2 or newer is needed for the default `screen_edges` render style and GPU telemetry; Blender 4.2 through 5.1 run in software compatibility mode and downgrade `screen_edges` renders to `shaded` with a warning).
+
+Install from PyPI:
 
 ```bash
-sudo apt-get install apparmor-profiles bubblewrap
-sudo cp \
-  /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-  /etc/apparmor.d/bwrap-userns-restrict
-sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+uv tool install meshprobe
+# or
+pip install meshprobe
 ```
 
-Windows needs no additional sandbox package. MeshProbe creates a fresh AppContainer
-profile for each episode and puts the agent in a constrained Job Object. Install the
-pinned Blender release from an elevated PowerShell prompt:
+On Windows, install Blender from the official installer or with Chocolatey in an elevated PowerShell prompt:
 
 ```powershell
 choco install blender --version=5.2.0 --yes
 ```
 
-Install the locked Python environment and run the test suite:
+MeshProbe resolves the Blender binary in this order:
+
+1. An explicit `--blender` flag (on `open` and `eval` commands)
+2. The `MESHPROBE_BLENDER` environment variable
+3. `blender` on `PATH`
+4. Automatic Windows discovery (Program Files, LocalAppData, and the Uninstall registry, picking the newest version at or above 4.2)
+
+For local checkouts, test suites, and Linux sandbox setup, see [docs/development.md](docs/development.md).
+
+## Quick start
+
+MeshProbe follows the same session model as Playwright CLI: open a named session once, apply small visual or query commands over multiple turns, and read compact durable files under `.meshprobe/` instead of reloading the scene on every turn.
 
 ```bash
-uv sync
-uv run meshprobe schema
-uv run pytest
+meshprobe --session gearbox open models/gearbox.glb
+meshprobe --session gearbox find '**/idler*'
+yq '.components[] | select(.name | test("idler"; "i"))' \
+  .meshprobe/sessions/gearbox/components.yml
+meshprobe --session gearbox display c7 --mode isolated
+meshprobe --session gearbox illumination-set raking_left
+meshprobe --session gearbox render-sheet c7
+meshprobe --session gearbox view-frame c7
+meshprobe --session gearbox render-image --output idler.png
 ```
 
-## Sessions and lifecycle commands
+The model is imported once and reused across commands. If the daemon restarts, MeshProbe reopens the source, verifies its content hash, and replays the last acknowledged checkpoint.
 
-MeshProbe stores session data in the current project's `.meshprobe` directory by default.
-Use `--workspace` to choose another project root and `-s/--session` to switch sessions. When
-`--session` is omitted and the workspace contains exactly one durable session, commands select it
-automatically. `open` still uses the `default` session name, and an explicit session name is never
-rewritten.
+## Sessions and durable files
 
-The lifecycle commands have deliberately different failure and persistence semantics:
+By default, MeshProbe stores session state under `.meshprobe/` in the current directory. Pass `--workspace DIR` to target another directory and `-s` / `--session NAME` to pick a session.
 
-| Command | Renderer shutdown | Checkpoint retained | Daemon |
-| --- | --- | --- | --- |
-| `close` | Graceful, selected session | Yes | Keeps running |
-| `close --all` | Graceful, every session | Yes | Stops gracefully |
-| `kill` | Immediate, selected session | Last acknowledged state | Keeps running |
-| `kill --all` | Immediate process-tree stop | Last acknowledged state | Force-stops |
-| `delete-data` | Requires a stopped daemon | Deletes all `.meshprobe` data | Stays stopped |
+When `--session` is omitted on non-`open` commands, MeshProbe picks `default` if it exists; otherwise it picks the sole existing session, or errors with the list of available names when multiple sessions exist. `open` always targets `default` unless `-s` is passed, and explicit session names are never rewritten.
 
-Use `close` at the end of ordinary work. Use `kill` to test recovery or escape a wedged
-renderer. Neither command deletes the session: the next inspection operation reopens the
-source, verifies its hash, and replays the checkpoint. `delete-data` is the explicit cleanup
-operation.
-
-Each session contains:
+Each session writes its state under `.meshprobe/sessions/<name>/`:
 
 ```text
 .meshprobe/sessions/<name>/
@@ -162,135 +68,98 @@ Each session contains:
   results/ snapshots/ artifacts/
 ```
 
-The CLI and MCP adapter share the same Pydantic operation contracts. Blender remains a
-separate factory-clean worker, and source files stay untouched. Renders, manifests, traces,
-and normalized cache entries are derived artifacts.
+Agents usually query `components.yml` and `state.yml` with `rg` or `yq`, and `scene.json` with `jq`. Normalized geometry caches are stored separately in the user cache directory (`MESHPROBE_CACHE`, `%LOCALAPPDATA%\MeshProbe\cache`, `$XDG_CACHE_HOME/meshprobe`, or `~/.cache/meshprobe`).
 
-MCP clients get the same discriminated command schema and result envelope through one
-`meshprobe` tool. Start the stdio server with:
+### Source formats
 
-```bash
-uv run meshprobe-mcp
-```
+MeshProbe imports `.glb`, `.gltf`, `.obj`, and `.stl`. For `.gltf` and `.obj`, referenced local sidecars (buffers, images, `.mtl` files, and material textures) are fingerprinted as part of the source bundle and must stay within the source directory. OBJ and STL imports emit a units-assumed-to-be-meters warning, and STL imports emit a flattened-hierarchy warning. When `scene.json` reports `hierarchy: flattened`, component paths still preserve intermediate non-mesh source nodes even though those nodes are not separately addressable.
 
-## Qualification harness
+## Inspecting, framing, and rendering
 
-The evaluation harness runs each agent without network access, with a read-only assigned
-model, a writable artifact directory, and evaluator-owned traces and render passes. It
-uses Bubblewrap on Linux and AppContainer plus Job Object limits on Windows. It supports
-a JSONL command-line protocol and an MCP stdio protocol. Both adapters use the same
-prompt, command schema, budgets, broker, and answer contract.
+### Finding and targeting components
 
-Build the released 512-model procedural corpus and the 160-model curated track, then
-combine and pin them:
+`find` auto-detects its query kind: patterns containing `*`, `?`, or `[` run as globs (slash-free globs match component names at any depth), inputs containing `/` match exact hierarchy paths, and plain text matches exact display names. Use `--name NAME` for an exact display name even when it contains wildcard characters, and `--kind regex` for regular expressions. If a wildcard-looking `--name` finds no matches, the message points back to the positional glob form.
 
-```bash
-uv run meshprobe eval generate .corpora --version procedural-v12
-uv run meshprobe eval curated-generate \
-  evals/curated/catalog.json .cache/meshprobe-curated .corpora \
-  --build-version curated-v2 --corpus-version curated-tasks-v11
-uv run meshprobe eval merge .corpora \
-  .corpora/procedural-v12 .corpora/curated-tasks-v11 \
-  --version qualification-v13
-uv run meshprobe eval pin \
-  .corpora/qualification-v13 .corpora/manifests-v13
-```
+The component arguments on `display`, `mark`, `view-frame`, `render-sheet`, and `occlusion` use the same glob expansion, so `occlusion '**/*'` measures visibility across the whole scene.
 
-The resulting release corpus has 672 models, 2,528 episodes, and 672 full-stack
-investigations. The nested smoke, pull-request, nightly, and release manifests committed
-under `evals/manifests/public/` pin every episode, model, corpus, MeshProbe version,
-Blender version, importer, and render engine. The curated catalog pins the source commit,
-download hash, topology hash, license, and attribution for 20 CC0 assets; the build
-creates eight controlled variants of each three-source inspection assembly.
+### Camera and lighting
 
-The manifests committed under `evals/manifests/public/` pin `qualification-v13`, built from
-`procedural-v12` and `curated-tasks-v11` under the current 2576²/1200² render-resolution defaults;
-running the commands above reproduces it exactly. Corpus names change with generator identity;
-rebuild a changed generator under a new version before repinning its manifests.
+- `view-frame` computes a camera that tightly fits the selected components' world bounds (or `--all` for the complete scene) and saves it to session state. Its result reports `width_fraction` and `height_fraction` so callers can adjust `--margin` without measuring a render.
+- `view-set`, `view-orbit`, `view-move`, and `view-rotate` position or adjust the camera directly. Their `--focus` option is a read-only projection diagnostic that reports where components project in the frame without moving the camera.
+- `illumination-set` accepts named presets (`neutral_studio`, `high_key`, `raking_left`, `raking_right`, `backlit`, `flat_diagnostic`) or `custom` with `--illumination-json FILE`. Presets are world-fixed by default; pass `--frame camera` on a named preset so lighting follows later camera orbits.
 
-Run a pinned tier with either agent transport:
+### Rendering and comparisons
+
+`render-image` renders with EEVEE by default (`--engine cycles` requires CUDA) and derives omitted width and height from the camera's framing aspect within a 2,576-pixel long edge. Pass `--exposure STOPS` to adjust brightness in photographic stops and record the shift in the render manifest.
+
+For side-by-side comparisons against an earlier render, pass `--reference-image`, `--comparison side-by-side`, and `--comparison-output` together:
 
 ```bash
-uv run meshprobe eval run-tier \
-  .corpora/qualification-v13 evals/manifests/public/smoke.json .runs \
-  --adapter cli \
-  --blender /path/to/blender \
-  --agent-command-json '["/path/to/agent"]'
+meshprobe --session gearbox render-image \
+  --reference-image before.png \
+  --comparison side-by-side \
+  --comparison-output before-after.png \
+  --comparison-captions \
+  --comparison-reference-first
 ```
 
-The CLI agent reads one episode envelope, sends `tool_call` lines, and finishes with a
-structured `submission`. With `--adapter mcp`, the agent speaks MCP as a client over its
-standard streams and calls the `meshprobe` and `submit` tools. Runs checkpoint after each
-episode and publish JSON plus Markdown reports split by operation, task family,
-difficulty, projection, focal-length band, illumination, model source, and failure gate.
-On Linux the episode envelope uses `/workspace/input` and `/workspace/artifacts` paths;
-on Windows it uses the assigned absolute paths granted to the AppContainer.
+By default, comparisons are uncaptioned with the current render on the left. `--comparison-captions` adds `BEFORE` and `AFTER` labels, and `--comparison-reference-first` places the reference on the left; each flag works independently.
 
-To test the packaged wheel instead of the checkout, run the pinned smoke tier through a
-clean uv environment:
+`render-sheet` generates a 3x3 contact sheet of 1200x1200 panels: a perspective overview of the full assembly, a perspective focus view in context, a focus view with line-of-sight blockers peeled away, and six isolated orthographic views along +X, -X, +Y, -Y, +Z, and -Z.
+
+Visual mutation commands (`open`, `view-set`, `view-orbit`, `view-frame`, `view-move`, `view-rotate`, `illumination-set`, `display`, `mark`, and `reset`) accept `--render` to run a render immediately after the mutation in one CLI call. Both steps stay recorded as separate journaled operations.
+
+### Receipts, undo, and session lifecycle
+
+Commands print a short receipt with the result and state paths. Pass `--json`, `--yaml`, or `--raw` (before or after the subcommand) for machine-readable output. Run `meshprobe schema --kind state` for a compact map of durable files, add `--full` for JSON Schemas, or pass a command name (for example `meshprobe schema view-orbit --kind commands`) to inspect a single command.
+
+Run `meshprobe undo [COUNT]` to reverse recent visual mutations, including across daemon restarts. Queries and renders do not consume undo history, and `reset` starts a new undo boundary.
+
+Lifecycle commands have separate shutdown and persistence behavior:
+
+| Command | Renderer shutdown | Checkpoint retained | Daemon |
+| --- | --- | --- | --- |
+| `close` | Graceful, selected session | Yes | Keeps running |
+| `close --all` | Graceful, every session | Yes | Stops gracefully |
+| `kill` | Immediate, selected session | Last acknowledged state | Keeps running |
+| `kill --all` | Immediate process-tree stop | Last acknowledged state | Force-stops |
+| `delete-data` | Requires a stopped daemon | Deletes all `.meshprobe` data | Stays stopped |
+
+Use `close` at the end of normal work and `kill` to recover a wedged worker or test replay. Neither removes session state; `delete-data` deletes `.meshprobe/` explicitly once the daemon is stopped.
+
+## Agent integration
+
+### Machine-readable CLI help (cmdhelp v0.1)
+
+Default `--help` and `meshprobe help` print compact, unpadded lines for line-oriented parsing. For structured command trees and schemas:
 
 ```bash
-uv run python tools/clean_install_smoke.py \
-  .corpora/qualification-v13 evals/manifests/public/smoke.json \
-  .runs/clean-install-smoke
+meshprobe help --format markdown --depth 99
+meshprobe help --format json --depth 99
+meshprobe help view-orbit --format markdown
+meshprobe help --capabilities
 ```
 
-The command records the wheel hash, runtime versions, manifest hash, and qualification
-report hash in `clean-install-report.json`.
+`md` and `llm` are aliases for `markdown`. `--depth 0` emits a summary tree, and each higher depth expands one more level. `--capabilities` prints `cmdhelp/0.1: text, md, json, llm`.
 
-To migrate existing local datasets without regenerating geometry or task identities:
+### MCP server
+
+Start the stdio MCP server with:
 
 ```bash
-uv run meshprobe eval migrate .corpora/procedural-v5 .corpora --version procedural-v6
-uv run meshprobe eval migrate .corpora/curated-tasks-v5 .corpora \
-  --version curated-tasks-v6
-uv run meshprobe eval migrate .corpora/qualification-v6 .corpora \
-  --version qualification-v7
-uv run meshprobe eval migrate .corpora/private-v7 .corpora \
-  --version private-v8 --opaque-family opaque_family_v8
+meshprobe-mcp
 ```
 
-`eval migrate` only accepts a schema-1 or schema-2 source (it upgrades the manifest
-shape itself); `qualification-v7` and its inputs are already schema-3, so it cannot
-advance their version labels. The `private-v7` → `private-v8` example preserves a
-historical private identity and does not match the committed `private-v22` replacement
-manifest. To land on `procedural-v12`, `curated-tasks-v11`, or `qualification-v13` instead,
-regenerate a fresh corpus with `eval generate`/`eval curated-generate`/`eval merge`/`eval
-pin` (the release-corpus commands earlier in this section) rather than `eval migrate`.
+The server exposes one `meshprobe` tool backed by the same Pydantic command and result contracts as the CLI. Configure its target directory and session via `MESHPROBE_WORKSPACE` (default `.`) and `MESHPROBE_SESSION` (default `default`). Unlike the CLI, the MCP adapter passes the configured session name verbatim and does not auto-select a sole existing session.
 
-`eval audit-migration` verifies that model hashes, episode IDs, evaluator truth, and the
-full-investigation operation contract survived the migration. Schema-v1 corpora are rejected
-by the qualification runtime instead of being translated silently.
+## Documentation
 
-Every qualification agent runs in the platform sandbox and retains its exact prompt, live
-protocol stream, and stderr under `episodes/<episode>/evaluator/agent-run/`. The same audit
-artifacts are retained by the ergonomics pilot.
-
-The separate CLI ergonomics pilot pairs 12 basic and 12 intermediate episodes across Claude
-Opus and Codex Luna (`gpt-5.6-luna`). It records exposed command trajectories and token
-accounting; it does not claim access to hidden chain of thought and does not replace release
-qualification. The harness silently enforces a 768,000-token ceiling on each attempt in
-addition to its wall-clock limit. On Linux, agents run inside Bubblewrap with only the
-assigned public model, a clean MeshProbe install, credentials, and their writable attempt
-directory mounted. Blender is mounted read-only as a runtime dependency. The repository and
-private evaluator data stay outside the sandbox:
-
-```bash
-uv run meshprobe eval ergonomics \
-  .corpora/qualification-v7 .runs/ergonomics-v1
-```
-
-Live provider streams and stderr are saved beneath
-`.runs/ergonomics-v1/attempts/<episode>/<agent>/attempt-<n>/`; the exact prompt is saved there
-as `prompt.txt`.
-The ergonomics pilot currently runs on Linux; Windows support will use AppContainer isolation
-and will not fall back to an unsandboxed agent.
-
-The approved session and migration design is in
-[docs/session-cli-plan.md](docs/session-cli-plan.md). The broader qualification design remains
-in [docs/plan.md](docs/plan.md).
-
-Release notes are recorded in [CHANGELOG.md](CHANGELOG.md).
+- [Qualification benchmarks and evaluation harness](docs/qualification.md)
+- [Development guide](docs/development.md)
+- [Changelog](CHANGELOG.md)
+- [Session CLI design](docs/session-cli-plan.md)
+- [Architecture and qualification plan](docs/plan.md)
+- [Implementation status](docs/implementation-status.md)
 
 ## License
 
