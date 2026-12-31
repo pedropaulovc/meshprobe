@@ -4,14 +4,22 @@ MeshProbe's evaluation harness grades AI agents on 3D inspection tasks in an iso
 
 ## Sandbox setup
 
-On Linux, the harness isolates each agent with Bubblewrap (`bwrap`). On Ubuntu 24.04 or newer, install Bubblewrap and load the distribution's AppArmor profile so user-namespace hardening stays enabled:
+On Linux, the harness isolates each agent with Bubblewrap (`bwrap`). Install Bubblewrap and verify that unprivileged user namespaces work:
 
 ```bash
-sudo apt-get install apparmor-profiles bubblewrap
+sudo apt-get install bubblewrap
+bwrap --ro-bind / / --unshare-user -- true
+```
+
+Ubuntu 25.04 and 26.04 ship and load `/etc/apparmor.d/bwrap-userns-restrict` in the `apparmor` package by default, so that probe succeeds without extra steps. On Ubuntu 24.04 (where user-namespace hardening blocks `bwrap` until the extra profile is installed), load the profile and re-run the probe:
+
+```bash
+sudo apt-get install apparmor-profiles
 sudo cp \
   /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
   /etc/apparmor.d/bwrap-userns-restrict
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --ro-bind / / --unshare-user -- true
 ```
 
 Qualification agents run with network access blocked (`NetworkAccess.BLOCKED`). Inside the Linux sandbox, episode envelopes use `/workspace/input` and `/workspace/artifacts`.
@@ -44,8 +52,8 @@ uv run meshprobe eval pin \
 Useful generation options:
 
 - `eval generate` accepts repeatable `--family`, `--seed-start` (default `0`), and `--seed-count` (default `32`).
-- `eval curated-generate` accepts `--blender` (default `blender`) and `--workers` (default `8`, range `1` to `64`).
-- `eval pin` calls `blender --version` (default `--blender blender`) to record the runtime pin. Pass `--private` to pin a held-out private corpus instead of the four public tiers.
+- `eval curated-generate` accepts `--blender` (default `blender` on `PATH`; ignores `MESHPROBE_BLENDER` and Windows auto-discovery) and `--workers` (default `8`, range `1` to `64`).
+- `eval pin` calls `blender --version` (default `--blender blender` on `PATH`) to record the runtime pin. Pass `--private` to pin a held-out private corpus instead of the four public tiers.
 
 The committed tier manifests under `evals/manifests/` pin every episode, model, corpus, and runtime identity:
 
@@ -63,9 +71,9 @@ Pass thresholds across every tier are:
 - Full-stack investigation pass rate: at least `0.70`
 - Per-operation pass rate: at least `0.75`
 
-`release` requires at least 2,000 episodes. `private` requires private-source models only, at least 500 full-stack episodes, and seeds of `32` or higher.
+`release` requires at least 2,000 episodes. `private` requires private-source models only, all 16 released public generator families plus at least one opaque held-out family, at least 500 full-stack episodes, and seeds of `32` or higher.
 
-Each manifest records the pinned runtime: MeshProbe `1.4.0`, `meshprobe_sha256`, protocol version `2`, Blender `5.2.0 LTS`, the importer hash, and the `eevee` and `cycles` engines. `eval run-tier` checks these pins before starting any episode and aborts on a mismatch, including local source edits that change `meshprobe_sha256`. When a corpus generator changes, rebuild under a new corpus version before repinning manifests rather than reusing an existing version name.
+Each manifest records the pinned runtime: the MeshProbe package version (matching `pyproject.toml`), `meshprobe_sha256`, protocol version `2`, Blender `5.2.0 LTS`, the importer hash, and the `eevee` and `cycles` engines. `eval run-tier` checks these pins before starting any episode and aborts on a mismatch, including local source edits that change `meshprobe_sha256`. When a corpus generator changes, rebuild under a new corpus version before repinning manifests rather than reusing an existing version name.
 
 ## Running a pinned tier
 
@@ -101,7 +109,7 @@ Runs checkpoint after each episode and write their outputs under `<output>/<tier
       stderr.log
 ```
 
-The JSON and Markdown reports break results down by operation, task family, difficulty, projection, focal-length band, illumination, and model source, alongside `failure_classes` gate counts and `threshold_failures`.
+`qualification-report.json` breaks results down by operation, task family, difficulty, projection, focal-length band, illumination, and model source, alongside `failure_classes` gate counts and `threshold_failures`. `qualification-report.md` renders a summary with provenance metadata, `overall`, `full_stack`, the `by_operation` table, and `threshold_failures`.
 
 ## Clean-install smoke test
 
@@ -151,7 +159,7 @@ Runtime behavior and options:
 
 - Token limit: `--token-limit` defaults to `768000` (minimum `1000`), counted across input (including cache reads and creation), output, and reasoning output tokens. Exceeding it stops the attempt and records `token limit N reached (M reported tokens)`.
 - Sampling and canary checks: `--per-difficulty` defaults to `12` (range `1` to `50`), `--max-pairs` caps the pair count (`1` to `100`), and `--canary-pairs` defaults to `4` (`1` to `24`). The run aborts early if fewer than half of the canary attempts produce structured output. Retryable provider failures get one retry.
-- Sandbox: currently Linux-only (raises `SandboxUnavailable` on Windows rather than running unsandboxed). Agents run inside Bubblewrap with `NetworkAccess.SHARED` for provider API calls, while mounting only the assigned public model, a clean MeshProbe install, provider credentials, read-only Blender, and a writable attempt directory. Codex runs with `--sandbox danger-full-access` inside that Bubblewrap container. The repository and private evaluator data stay outside the sandbox.
+- Sandbox: currently Linux-only and does not fall back to an unsandboxed run on Windows (requires `blender` on `PATH`). Agents run inside Bubblewrap with `NetworkAccess.SHARED` for provider API calls, while mounting only the assigned public model, a clean MeshProbe install, provider credentials, read-only Blender, and a writable attempt directory. Codex runs with `--sandbox danger-full-access` inside that Bubblewrap container. The repository and private evaluator data stay outside the sandbox.
 
 Outputs are written under `.runs/ergonomics-v1/`: `preflight.json`, `ergonomics-report.json`, `ergonomics-report.md`, and per-attempt traces (`prompt.txt`, live provider stream, and stderr) under `attempts/<episode>/<agent>/attempt-<n>/`.
 

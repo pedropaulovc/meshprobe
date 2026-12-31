@@ -22,14 +22,16 @@ On Windows, install Blender from the official installer or with Chocolatey in an
 choco install blender --version=5.2.0 --yes
 ```
 
-MeshProbe resolves the Blender binary in this order:
+For `open` and `meshprobe-mcp`, MeshProbe resolves the Blender binary in this order:
 
-1. An explicit `--blender` flag (on `open` and `eval` commands)
+1. An explicit `--blender` flag on `open`
 2. The `MESHPROBE_BLENDER` environment variable
 3. `blender` on `PATH`
 4. Automatic Windows discovery (Program Files, LocalAppData, and the Uninstall registry, picking the newest version at or above 4.2)
 
-For local checkouts, test suites, and Linux sandbox setup, see [docs/development.md](docs/development.md).
+Blender-backed `eval` commands (`curated-generate`, `pin`, and `run-tier`) default `--blender` to `blender` on `PATH` rather than reading `MESHPROBE_BLENDER` or Windows auto-discovery, and `eval ergonomics` requires `blender` on `PATH`.
+
+For local checkouts, test suites, and Linux sandbox setup, see [docs/development.md](https://github.com/pedropaulovc/meshprobe/blob/main/docs/development.md).
 
 ## Quick start
 
@@ -154,12 +156,12 @@ The server exposes one `meshprobe` tool backed by the same Pydantic command and 
 
 ## Documentation
 
-- [Qualification benchmarks and evaluation harness](docs/qualification.md)
-- [Development guide](docs/development.md)
-- [Changelog](CHANGELOG.md)
-- [Session CLI design](docs/session-cli-plan.md)
-- [Architecture and qualification plan](docs/plan.md)
-- [Implementation status](docs/implementation-status.md)
+- [Qualification benchmarks and evaluation harness](https://github.com/pedropaulovc/meshprobe/blob/main/docs/qualification.md)
+- [Development guide](https://github.com/pedropaulovc/meshprobe/blob/main/docs/development.md)
+- [Changelog](https://github.com/pedropaulovc/meshprobe/blob/main/CHANGELOG.md)
+- [Session CLI design](https://github.com/pedropaulovc/meshprobe/blob/main/docs/session-cli-plan.md)
+- [Architecture and qualification plan](https://github.com/pedropaulovc/meshprobe/blob/main/docs/plan.md)
+- [Implementation status](https://github.com/pedropaulovc/meshprobe/blob/main/docs/implementation-status.md)
 
 ## License
 

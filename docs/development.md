@@ -4,26 +4,16 @@
 
 MeshProbe targets Python 3.12 or newer (3.12, 3.13, and 3.14 are tested in CI) and uses `uv` for environment and lockfile management.
 
-Blender 4.2 LTS or newer is required for Blender-backed tests, and Blender 5.2.0 LTS matches CI and the pinned evaluation manifests:
+The full Blender integration and golden test suites require Blender 5.2 or newer on `PATH` (Blender 5.2.0 LTS matches CI and the pinned evaluation manifests). Every Blender test module checks `shutil.which("blender")` and fixture builders invoke `blender` directly, so setting `MESHPROBE_BLENDER` without `blender` on `PATH` causes those tests to skip. Blender 4.2 LTS is only for the dedicated compatibility test below.
 
-- Linux: install Blender 5.2.0 from the [official Blender release](https://download.blender.org/release/Blender5.2/) and place `blender` on `PATH` (or set `MESHPROBE_BLENDER`). On headless Linux machines without a GPU, install `libegl1` and run with `GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1`.
-- Windows: install Blender 5.2.0 via the official MSI or from an elevated PowerShell prompt with:
+- Linux: install Blender 5.2.0 from the [official Blender release](https://download.blender.org/release/Blender5.2/) and put `blender` on `PATH`. On headless Linux machines without a GPU, install `libegl1` and run with `GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1`.
+- Windows: install Blender 5.2.0 via the official MSI (adding its folder to `PATH`) or from an elevated PowerShell prompt with:
 
 ```powershell
 choco install blender --version=5.2.0 --yes
 ```
 
-On Linux, sandbox tests also require Bubblewrap. On Ubuntu 24.04 or newer, install Bubblewrap and load the AppArmor profile so user-namespace hardening remains enabled:
-
-```bash
-sudo apt-get install apparmor-profiles bubblewrap
-sudo cp \
-  /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-  /etc/apparmor.d/bwrap-userns-restrict
-sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-```
-
-Windows uses built-in AppContainer profiles and Job Objects and requires no extra sandbox package.
+On Linux, sandbox tests require Bubblewrap with unprivileged user namespaces enabled; Windows uses built-in AppContainer profiles and Job Objects. See [Sandbox setup](qualification.md#sandbox-setup) for platform instructions.
 
 ## Local setup
 
@@ -63,14 +53,15 @@ MESHPROBE_TEST_BLENDER_42=1 uv run pytest \
   tests/integration/test_blender_import.py -k blender_4_2_software_compatibility
 ```
 
-Run the formatting, linting, static typing, and whitespace checks enforced in CI:
+Run the formatting, linting, and static typing checks enforced in CI:
 
 ```bash
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src tests
-git diff --check
 ```
+
+For local whitespace verification before committing, also run `git diff --check`.
 
 Coverage is configured in `pyproject.toml` with branch coverage and a 90% minimum (`fail_under = 90`):
 
@@ -97,7 +88,7 @@ Verify that a duration profile forms a disjoint, complete partition of the colle
 uv run python tools/validate_test_shards.py ci/test-durations/linux.json
 ```
 
-Convert pytest JUnit XML output into a refreshed duration profile:
+Convert pytest JUnit XML output into a refreshed duration profile (pass XML from a full unsharded run such as `uv run pytest -n auto --junitxml=junit.xml`, or merged JUnit XML, because the script reads a single file and overwrites the target JSON):
 
 ```bash
 uv run python tools/junit_to_pytest_durations.py path/to/junit.xml ci/test-durations/linux.json
@@ -105,19 +96,19 @@ uv run python tools/junit_to_pytest_durations.py path/to/junit.xml ci/test-durat
 
 ## Runtime pins and tier manifests
 
-Tier manifests under `evals/manifests/` are generated integrity records and must not be hand-edited.
+Tier manifests under `evals/manifests/` (both `evals/manifests/public/*.json` and `evals/manifests/private/private.json`) are generated integrity records and must not be hand-edited.
 
 - Documentation-only edits do not change the runtime hash (`meshprobe_sha256`).
-- Any edit to Python files under `src/meshprobe/` changes `meshprobe_sha256`, which `tests/unit/test_eval_tiers.py` verifies against the committed manifests.
+- `tests/unit/test_eval_tiers.py` checks `runtime.meshprobe_version` (from `pyproject.toml`), `runtime.meshprobe_sha256`, and `runtime.importer_sha256` across all five committed manifests.
 - Runtime source hashes canonicalize CRLF to LF so pins stay portable across Linux and Windows checkouts.
 
-When runtime code or corpus generators change, rebuild affected corpora under new version labels and regenerate all manifests with `meshprobe eval pin`. See [Qualification benchmarks](qualification.md) for the full build, pin, and clean-install smoke commands.
+When runtime code, package version, or corpus generators change, rebuild affected corpora under new version labels, regenerate the four public manifests with `meshprobe eval pin`, and regenerate `evals/manifests/private/private.json` with `meshprobe eval pin --private` against the held-out private corpus. See [Qualification benchmarks](qualification.md) for the full build, pin, and clean-install smoke commands.
 
 ## Releases
 
 Before opening a release PR, compare `CHANGELOG.md` against `git log <previous-tag>..HEAD` and the public diff so every user-visible feature, behavior change, and fix is listed (note any deliberate CI-only or internal exclusions in the release PR).
 
-Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, and merge to `main`. Once CI succeeds on `main`:
+To prepare the release PR, bump `version` in `pyproject.toml`, refresh `uv.lock` (`uv lock`), repin all shipped public and private tier manifests under `evals/manifests/`, update `CHANGELOG.md`, and merge to `main`. Once CI succeeds on `main`:
 
 1. `.github/workflows/auto-tag.yml` verifies that the `CHANGELOG.md` heading matches `pyproject.toml`, builds distributions, creates the `v<version>` tag, and dispatches `.github/workflows/publish.yml`.
 2. `.github/workflows/publish.yml` runs Ruff, mypy, builds the package, publishes to PyPI via trusted publishing, and creates the GitHub Release from the matching `CHANGELOG.md` section.
