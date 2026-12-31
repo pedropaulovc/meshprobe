@@ -28,15 +28,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - name: Install Bubblewrap sandbox
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes apparmor-profiles bubblewrap
-          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
-            sudo cp \
-              /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-              /etc/apparmor.d/bwrap-userns-restrict
-            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-          fi
+        uses: ./.github/actions/setup-bwrap
       - run: uv sync --locked --all-groups
       - name: Verify clean wheel install
         run: |
@@ -65,15 +57,9 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - name: Install Bubblewrap sandbox
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes apparmor-profiles bubblewrap libegl1
-          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
-            sudo cp \
-              /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
-              /etc/apparmor.d/bwrap-userns-restrict
-            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-          fi
+        uses: ./.github/actions/setup-bwrap
+        with:
+          extra-packages: libegl1
       - name: Install Blender 5.2 LTS from official release
         run: |
           archive="$RUNNER_TEMP/blender-5.2.0-linux-x64.tar.xz"

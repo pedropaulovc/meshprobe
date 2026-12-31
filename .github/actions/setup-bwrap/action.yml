@@ -1,0 +1,43 @@
+name: Setup Bubblewrap sandbox
+description: Install Bubblewrap on Linux and verify unprivileged user-namespace execution.
+
+inputs:
+  extra-packages:
+    description: Space-separated additional apt packages to install alongside bubblewrap.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install and verify Bubblewrap
+      shell: bash
+      env:
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        set -euo pipefail
+        packages=(bubblewrap)
+        if [ -n "$EXTRA_PACKAGES" ]; then
+          read -r -a extra <<< "$EXTRA_PACKAGES"
+          packages+=("${extra[@]}")
+        fi
+        sudo apt-get update
+        sudo apt-get install --yes "${packages[@]}"
+
+        if bwrap --ro-bind / / --unshare-user -- true; then
+          exit 0
+        fi
+
+        if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+          sudo apt-get install --yes apparmor-profiles
+          if [ ! -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
+            echo "Bubblewrap user-namespace probe failed and no bwrap-userns-restrict AppArmor profile was found." >&2
+            exit 1
+          fi
+          sudo cp \
+            /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+            /etc/apparmor.d/bwrap-userns-restrict
+        fi
+
+        sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+        bwrap --ro-bind / / --unshare-user -- true
