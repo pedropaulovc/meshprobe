@@ -314,11 +314,13 @@ def test_sandbox_preserves_node_package_runtime_for_bin_symlink(
 @pytest.mark.skipif(os.name == "nt", reason="Bubblewrap runtime binding is POSIX-specific")
 def test_sandbox_treats_long_prompt_as_an_argument_not_a_path() -> None:
     prompt = "inspect the assigned model " * 200
+    echo_path = shutil.which("echo")
+    assert echo_path is not None
 
     mounts, translated = _sandbox_agent_command(("echo", prompt))
 
     assert mounts == ()
-    assert translated == ("/usr/bin/echo", prompt)
+    assert translated == (str(Path(echo_path).resolve()), prompt)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Bubblewrap runtime binding is POSIX-specific")
@@ -413,7 +415,7 @@ def test_posix_resource_limits_run_inside_the_sandbox_user_namespace(tmp_path: P
     limited_agent = command[agent_separator + 1 :]
     assert Path(limited_agent[0]).name == "prlimit"
     assert "--nproc=8:8" in limited_agent
-    assert limited_agent[-2:] == ("--", "/usr/bin/true")
+    assert limited_agent[-2:] == ("--", str(Path("/usr/bin/true").resolve()))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows process limits use a Job Object")
